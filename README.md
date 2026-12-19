@@ -2,7 +2,7 @@
 
 [Русская версия](README.ru.md)
 
-Practical guide and helper configs for building a fast, stable wired mesh network with seamless roaming (802.11k/v/r + `usteer`), MediaTek hardware flow offloading (HWNAT), SMP IRQ affinity, and basic hardening on two MT7621-based Keenetic routers running **OpenWrt 24.10.x**.
+Configs and setup notes for running a Keenetic KN-1913 master router and a KN-3013 wired AP on OpenWrt 24.10.x as one 802.11k/v/r mesh with HWNAT offloading and SMP IRQ tuning.
 
 ## Topology
 
@@ -22,7 +22,7 @@ Internet (WAN)
 └───────────────────────────────┘
 ```
 
-The second node runs as a pure L2 switch/AP bridge: no local NAT, DHCP, DNS, or firewall. Every wired and wireless client connected to the KN-3013 stays in the same broadcast domain and is managed centrally by the KN-1913.
+The second node runs as a pure L2 switch/AP bridge with no local NAT, DHCP, DNS, or firewall. Every wired and wireless client connected to the KN-3013 stays in the same broadcast domain and is managed by the KN-1913.
 
 ## Hardware & Upstream OpenWrt Status
 
@@ -45,7 +45,7 @@ Neither model is merged into official OpenWrt releases yet; follow the PR links 
 | 2.4 GHz | HT20 | Ch 1 (2412 MHz) | Ch 11 (2462 MHz) | Adjust Ch 1/6/11 after scanning neighbors |
 | 5 GHz | VHT40 | Ch 36 (center 38, 5170–5210 MHz) | Ch 44 (center 46, 5210–5250 MHz) | Both stay in UNII-1: no DFS radar waits, good wall penetration, zero overlap |
 
-Avoid setting the second node on channel 40 with VHT40 — it overlaps channel 36+40. Channel 44 (44+48) is the lowest non-overlapping VHT40 channel adjacent to channel 36.
+Do not set the second node on channel 40 with VHT40, because it overlaps channel 36+40. Channel 44 (44+48) is the lowest non-overlapping VHT40 channel next to channel 36.
 
 ## Performance Tuning
 
@@ -59,7 +59,7 @@ config defaults
 	option flow_offloading_hw '1'
 ```
 
-Verify active flowtable:
+Verify the active flowtable:
 
 ```sh
 nft list flowtable inet fw4 ft
@@ -76,7 +76,7 @@ Apply [`configs/sysctl-mt7621.conf`](configs/sysctl-mt7621.conf) to `/etc/sysctl
 
 ### 4. Model-Specific SMP IRQ Affinity
 
-MT7621 exposes 4 virtual CPU threads, and assigning Ethernet / 2.4 GHz / 5 GHz interrupts to separate cores reduces latency under load. Note that the PCIe radio IRQ numbers differ between KN-1913 and KN-3013 — always check `/proc/interrupts` first.
+MT7621 exposes 4 virtual CPU threads. Assigning Ethernet, 2.4 GHz, and 5 GHz interrupts to separate cores reduces latency under load. PCIe radio IRQ numbers differ between KN-1913 and KN-3013, so check `/proc/interrupts` first.
 
 **KN-1913 (`/etc/rc.local`):**
 ```sh
@@ -96,30 +96,30 @@ exit 0
 
 ## Seamless Roaming (802.11k/v/r + `usteer`)
 
-1. Replace `wpad-basic-mbedtls` with full `wpad-mbedtls` on **both** routers (required for `bss_transition` and `wnm_sleep_mode` options in `hostapd`).
+1. Replace `wpad-basic-mbedtls` with full `wpad-mbedtls` on both routers (required for `bss_transition` and `wnm_sleep_mode` options in `hostapd`).
 2. Install `usteer` on both routers.
 3. Use identical `ssid`, `encryption`, `key`, and `mobility_domain` (4 hex chars) across all radios.
 4. Recommended key wireless flags per AP interface:
    - `ieee80211r='1'`, `ft_over_ds='0'`, `ft_psk_generate_local='1'`
    - `ieee80211k='1'`, `ieee80211v='1'`, `bss_transition='1'`, `wnm_sleep_mode='1'`
    - `ieee80211w='1'` (PMF optional)
-   - `dtim_period='2'` and `wpa_disable_eapol_key_retries='0'` — prevents `group key handshake failed` disconnects on sleeping Android clients.
+   - `dtim_period='2'` and `wpa_disable_eapol_key_retries='0'` (prevents `group key handshake failed` disconnects on sleeping Android clients).
 
 ### Tuning `usteer` for `mt76`
 
-See [`configs/usteer-mt76.uci`](configs/usteer-mt76.uci). Key practical notes:
+See [`configs/usteer-mt76.uci`](configs/usteer-mt76.uci). A few notes from running it on this hardware:
 
-- On `mt7603e` (2.4 GHz), the driver often reports `noise: 0`. Use **negative RSSI values in dBm** (e.g., `-70`, `-76`, `-84`) rather than positive SNR numbers.
-- Increase `band_steering_interval` to `120000` (2 min) and raise `band_steering_min_snr` to `-60`: aggressive 30 s intervals spam idle dual-band phones with `BSS-TM-RESP` requests and increase TX retries.
+- On `mt7603e` (2.4 GHz), the driver often reports `noise: 0`. Use negative RSSI values in dBm (e.g., `-70`, `-76`, `-84`) rather than positive SNR numbers.
+- Increase `band_steering_interval` to `120000` (2 min) and raise `band_steering_min_snr` to `-60`. Shorter 30 s intervals spam idle dual-band phones with `BSS-TM-RESP` requests and increase TX retries.
 - Set `min_snr='-84'` (`min_snr_kick_delay='5000'`) to drop sticky clients clinging below usable signal levels instead of leaving them stuck at `-95 dBm`.
-- Note: occasional `hostapd: nl80211: kernel reports: key addition failed` during 802.11r FT transitions is a known harmless race in `mt76` on OpenWrt 24.10.
+- Occasional `hostapd: nl80211: kernel reports: key addition failed` during 802.11r FT transitions is a known harmless race in `mt76` on OpenWrt 24.10.
 
 ## Basic Hardening Notes
 
-- **Bind management to LAN IP only**: configure `dropbear` with `option Interface 'lan'` and `uhttpd` `listen_http`/`listen_https` strictly on `192.168.1.1` / `192.168.1.2`.
-- **Stealth WAN ping**: set the `Allow-Ping` rule target to `DROP` on the `wan` zone, and remove unused default IPv6/IPSec WAN rules (`Allow-DHCPv6`, `Allow-MLD`, `Allow-ICMPv6-*`, `Allow-IPSec-ESP`, `Allow-ISAKMP`) if IPv6 and IPSec are not used.
-- **Unified DNS**: set `peerdns '0'` on `wan` with clean upstream resolvers, use `local '/home.arpa/'` and `domain 'home.arpa'` (RFC 8375) so local queries never leak into fake-IP/split-tunnel resolvers, and optionally reject outbound TCP/UDP port `853` (DoT) on `forward_lan` if you enforce a single LAN DNS policy.
-- **Disable unused services**: stop and disable `odhcpd` (when IPv6 is off) and `radius` (when using WPA2-PSK).
+- Bind `dropbear` (`option Interface 'lan'`) and `uhttpd` (`listen_http`/`listen_https`) strictly to the LAN IPs (`192.168.1.1` / `192.168.1.2`).
+- Set the `Allow-Ping` rule target to `DROP` on the `wan` zone, and remove unused default IPv6/IPSec WAN rules (`Allow-DHCPv6`, `Allow-MLD`, `Allow-ICMPv6-*`, `Allow-IPSec-ESP`, `Allow-ISAKMP`) if IPv6 and IPSec are off.
+- Set `peerdns '0'` on `wan` with clean upstream resolvers, configure `local '/home.arpa/'` and `domain 'home.arpa'` (RFC 8375) so local queries stay out of fake-IP/split-tunnel resolvers, and optionally reject outbound TCP/UDP port `853` (DoT) on `forward_lan` if you enforce a single LAN DNS policy.
+- Stop and disable `odhcpd` (when IPv6 is off) and `radius` (when using WPA2-PSK).
 
 ## Quick Start: Provisioning KN-3013 as Dumb AP
 
