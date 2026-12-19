@@ -1,0 +1,18 @@
+# /etc/config/usteer tuned for MT7603E + MT7613BE (mt76 driver)
+# Negative values are used intentionally: mt7603e often reports noise=0,
+# so usteer compares RSSI (dBm) instead of positive SNR.
+
+config usteer
+	option network 'lan'
+	option syslog '1'
+	option local_mode '0'
+	option ipv6 '0'
+	option debug_level '2'
+	list ssid_list 'HomeMesh'
+	option band_steering_min_snr '-60'
+	option band_steering_interval '120000'
+	option roam_scan_snr '-70'
+	option roam_trigger_snr '-76'
+	option min_snr '-84'
+	option min_snr_kick_delay '5000'
+	option signal_diff_threshold '5'
